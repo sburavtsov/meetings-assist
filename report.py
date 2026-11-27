@@ -7,6 +7,27 @@ def ts(sec: float) -> str:
     return f"{sec // 3600:02d}:{sec % 3600 // 60:02d}:{sec % 60:02d}"
 
 
+def _transcript_lines(data: dict, *, markdown: bool) -> list[str]:
+    rows = []
+    for u in data.get("utterances") or []:
+        speaker = f"{u['speaker']}:"
+        if markdown:
+            speaker = f"**{speaker}**"
+        flag = " ⚠" if u.get("confidence") == "low" else ""
+        rows.append((u["start"], f"[{ts(u['start'])}] {speaker}{flag} {u['text']}"))
+    for a, b in data.get("gaps") or []:
+        note = f"not transcribed (blocked by the AI content filter) until {ts(b)}"
+        if markdown:
+            note = f"_{note}_"
+        rows.append((a, f"[{ts(a)}] ⛔ {note}"))
+    return [line for _, line in sorted(rows, key=lambda row: row[0])]
+
+
+def render_transcript(data: dict) -> str:
+    """Render all timestamped speech and gaps as plain text."""
+    return "".join(f"{line}\n" for line in _transcript_lines(data, markdown=False))
+
+
 def render_markdown(stem: str, data: dict) -> str:
     ai = data.get("ai") or {}
     label = " ".join(x for x in (ai.get("adapter"), ai.get("model")) if x) or "AI"
@@ -61,11 +82,5 @@ def render_markdown(stem: str, data: dict) -> str:
     if data.get("follow_up_message"):
         lines += ["", "## Follow-up message", "", data["follow_up_message"]]
     lines += ["", "## Transcript", ""]
-    rows = []
-    for u in data.get("utterances", []):
-        flag = " ⚠" if u.get("confidence") == "low" else ""
-        rows.append((u["start"], f"[{ts(u['start'])}] **{u['speaker']}:**{flag} {u['text']}"))
-    for a, b in gaps:
-        rows.append((a, f"[{ts(a)}] ⛔ _not transcribed (blocked by the AI content filter) until {ts(b)}_"))
-    lines += [r[1] for r in sorted(rows, key=lambda r: r[0])]
+    lines += _transcript_lines(data, markdown=True)
     return "\n".join(lines) + "\n"

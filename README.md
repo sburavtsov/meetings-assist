@@ -75,7 +75,8 @@ uv run meetings.py message FILE.analysis.json
 ```
 Each step leaves a marker next to the results (`<watch dir>/transcripts/`): `.analysis.json/.md`, `.tasks.json`,
 `.message.json`, `.carryover.json`, `.skipped.json`, so every step is idempotent and a crash resumes where it stopped
-(all files are written atomically). **Nothing is posted to the team chat without your approval.**
+(all files are written atomically). The watcher publishes to the task tracker during processing. The team-chat follow-up
+requires your approval.
 
 How the watcher behaves:
 - **A recording is processed only when it is finished**: not written for `watch.settle_seconds` *and* not open in any
@@ -198,6 +199,11 @@ layout); change `watch.speech_tracks` for other setups. Silent tracks are detect
 - `tasks.adapters.yougile.company_id`; project, board and column are looked up by title. With `tasks.create_missing`
   a missing board or column is created (the project never is).
 - `tasks.assignees` maps a speaker name to the Yougile account's e-mail. Card layout: `defaults/cards/yougile.json`.
+- Open **Chat** on the `Meeting <recording name>` recap card and look for **Full transcript (.txt)**. The downloadable
+  UTF-8 file contains timestamped speech, speaker labels and any transcription gaps. The watcher writes `.tasks.json`
+  after publishing the cards and attaching the transcript. Telegram approval comes afterward when previews are enabled.
+- When a meeting has an agenda, its recap description lists the agenda topics left open or undiscussed. The local
+  `.analysis.md` contains the full review, including resolved topics. Use `/agenda` to assemble the list for the next meeting.
 
 ## Architecture
 ```
@@ -214,6 +220,8 @@ tools/        yougile_setup_key.py, install_service.py
 tests/        offline test suite (no network, no keys, never touches ~/.meetings-assist)
 ```
 **Tests:** `uv run --with pytest --with "google-genai>=3.0,<4" pytest -q tests` (also run by GitHub Actions on every push).
+
+See [the service handoff](HANDOFF.md) for deployment details, verification and troubleshooting.
 
 **Adding a product:** subclass the interface in `adapters/base.py` in `adapters/<kind>_<name>.py`, register it in
 `adapters/__init__.py`, add its defaults under `<kind>.adapters.<name>` in `defaults/config.json`, and set
@@ -232,7 +240,7 @@ retried push never create duplicates.
   is an admin there). The adapter drops everything that is not a private message to the bot immediately, unread and unstored.
 * **The analysis contains everything the AI heard,** including personal topics (e.g. under "discussed but not planned");
   it is stored in `<watch dir>/transcripts/`. If that folder is synced (Yandex.Disk, Dropbox, iCloud…), your transcripts are
-  in that cloud too. The follow-up and the cards contain only the meeting's results.
+  in that cloud too. Yougile also stores a plain-text copy of the transcript with the meeting recap card.
 * **The texts are written by an AI** from the audio. Review the preview before approving it.
 * **Secrets** stay in `~/.meetings-assist/secrets.json` (mode 600), never in the repo.
 

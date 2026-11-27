@@ -14,8 +14,10 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 import plan as plan_mod
+import report
 import secrets_config
 import settings
 from adapters.base import Card, TaskAdapter
@@ -72,12 +74,14 @@ class YougileAdapter(TaskAdapter):
         self.cards = settings.layered_json("cards/yougile.json")
 
     # ---- HTTP -----------------------------------------------------------------------------
-    def _api(self, method: str, path: str, body: dict | None = None, query: dict | None = None):
+    def _api(self, method: str, path: str, body: dict | bytes | None = None, query: dict | None = None,
+             *, content_type: str = "application/json"):
         url = self.cfg["api_base"] + path + ("?" + urllib.parse.urlencode(query) if query else "")
+        payload = json.dumps(body).encode() if isinstance(body, dict) else body
         req = urllib.request.Request(
-            url, method=method, data=json.dumps(body).encode() if body is not None else None,
+            url, method=method, data=payload,
             headers={"Authorization": f"Bearer {secrets_config.get('YOUGILE_API_KEY')}",
-                     "Content-Type": "application/json"})
+                     "Content-Type": content_type})
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 raw = r.read()
@@ -171,6 +175,26 @@ class YougileAdapter(TaskAdapter):
         return self._api("POST", "/tasks", {"title": title, "columnId": col, "description": body,
                                             "idempotencyKey": _idem("note", stem, title)})["id"]
 
+    def attach_transcript(self, recap_id: str, stem: str, analysis: dict) -> None:
+        transcript = report.render_transcript(analysis)
+        if not transcript:
+            return
+        chat = f"/chats/{recap_id}/messages"
+        label = "Full transcript (.txt)"
+        # Check the chat before uploading, including after a successful POST whose response was lost.
+        if self._find(chat, label=label):
+            return
+        boundary = uuid.uuid4().hex
+        filename = re.sub(r'[\x00-\x1f\x7f"/\\]', "_", stem) + ".transcript.txt"
+        header = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+                  'Content-Type: text/plain; charset=utf-8\r\n\r\n')
+        payload = f"{header}{transcript}\r\n--{boundary}--\r\n".encode("utf-8")
+        upload = self._api("POST", "/upload-file", payload, content_type=f"multipart/form-data; boundary={boundary}")
+        url = upload.get("url") or upload.get("fileUrl")
+        if not url:
+            raise RuntimeError("YouGile did not return a URL for the transcript upload")
+        self._api("POST", chat, {"text": f"/root/#file:{url}", "textHtml": "", "label": label})
+
     def push(self, stem: str, analysis: dict) -> dict:
         cards = self.preview(stem, analysis)          # render first: a layout error fails before anything is created
         col = self._resolve(create=True)
@@ -182,5 +206,6 @@ class YougileAdapter(TaskAdapter):
             if c.assignee in users:
                 body["assigned"] = [users[c.assignee]]
             ids.append(self._api("POST", "/tasks", body)["id"])
+        self.attach_transcript(ids[0], stem, analysis)
         print(f"pushed {len(ids)} cards ({len(cards) - 1} tasks + 1 meeting card)")
         return {"column": col, "created": ids}
